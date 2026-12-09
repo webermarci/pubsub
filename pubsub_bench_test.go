@@ -143,3 +143,36 @@ func BenchmarkPublish_SubscribeAsFanOut100(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkTryPublish(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		count int
+		drain bool
+	}{{"Empty", 0, false}, {"Delivered", 1, true}, {"Dropped", 1, false}, {"FanOut100", 100, true}} {
+		b.Run(tc.name, func(b *testing.B) {
+			topic := pubsub.New[int]()
+			channels := make([]<-chan int, 0, tc.count)
+			for range tc.count {
+				channels = append(channels, topic.Subscribe(b.Context(), pubsub.WithBuffer(1)))
+			}
+			if !tc.drain {
+				topic.TryPublish(0)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				delivered, dropped := topic.TryPublish(1)
+				if tc.drain {
+					if delivered != tc.count || dropped != 0 {
+						b.Fatal("unexpected delivery")
+					}
+					for _, ch := range channels {
+						<-ch
+					}
+				} else if delivered != 0 || dropped != tc.count {
+					b.Fatal("unexpected drop count")
+				}
+			}
+		})
+	}
+}

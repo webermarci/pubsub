@@ -14,7 +14,8 @@ A small, typed, in-memory topic for one-to-many communication in Go.
 - A publish context can stop waiting and returns its cancellation error.
 - Subscription lifetime is controlled by its context; canceling it closes the channel.
 - `SubscribeAs[S]` filters heterogeneous topics using Go's normal assignability rules; a nonmatching subscription does not apply backpressure.
-- The package does not silently buffer, drop, retry, replay, or process messages in internal goroutines.
+- `TryPublish` attempts immediate delivery and reports delivered and dropped counts; it does not wait for receivers.
+- The package does not implicitly buffer, retry, or replay messages.
 
 If a caller wants asynchronous behavior, it explicitly starts a goroutine or adds an application-owned worker or queue.
 
@@ -85,3 +86,23 @@ failures := events.SubscribeAs[Failure](ctx)
 Go type assertion and assignability semantics. A nonmatching subscription is
 skipped immediately and does not participate in backpressure for that
 publication.
+
+## Non-blocking delivery
+
+```go
+updates := pubsub.New[int]()
+subscription := updates.Subscribe(ctx, pubsub.WithBuffer(128), pubsub.WithDisconnectOnOverflow())
+delivered, dropped := updates.TryPublish(42)
+```
+
+`TryPublish` attempts every matching active subscription. It drops a delivery
+if the channel cannot accept it immediately or the subscription mutex is busy.
+Closed and nonmatching subscriptions are excluded from both counts. It is not
+lock-free: taking the topic snapshot can briefly wait for its mutex.
+
+By default a dropped delivery leaves the subscription active.
+`WithDisconnectOnOverflow()` instead cancels that subscription on a drop,
+including mutex contention. Channel closure is asynchronous; buffered values
+can still be drained. This option does not change blocking `Publish` behavior.
+Concurrent publications have no guaranteed relative ordering. There is no replay;
+applications requiring recovery must provide their own resynchronization.

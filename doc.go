@@ -54,5 +54,18 @@
 // A handler that performs slow work before receiving the next value also
 // applies backpressure. When asynchronous processing is required, consume the
 // channel in a goroutine and compose it with an application-owned worker or
-// queue. The package does not silently buffer, drop, retry, or replay values.
+// queue. The package does not implicitly buffer, retry, or replay values.
+//
+// # Non-blocking delivery
+//
+// TryPublish attempts immediate delivery to every matching active subscription
+// and returns delivered and dropped counts. A full buffer, unavailable receiver,
+// or busy subscription mutex can cause a drop. Closed and nonmatching
+// subscriptions are not counted. TryPublish is not lock-free: it takes a topic
+// snapshot under a mutex.
+//
+// WithDisconnectOnOverflow cancels a subscription on a dropped TryPublish
+// delivery. Channel closure is asynchronous and buffered values can be drained.
+// This option does not change Publish behavior. Concurrent publications have
+// no guaranteed relative ordering, and dropped values are not replayed.
 package pubsub

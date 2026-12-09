@@ -3,11 +3,11 @@ package pubsub
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 )
 
 type subscriptionConfig struct {
-	buffer int
+	buffer               int
+	disconnectOnOverflow bool
 }
 
 // SubscriptionOption configures one subscription.
@@ -15,8 +15,8 @@ type SubscriptionOption func(*subscriptionConfig)
 
 // WithBuffer enables a bounded buffer for one subscription.
 //
-// The default buffer size is zero. When the buffer is full, Publish applies
-// backpressure until the subscriber receives another value.
+// The default buffer size is zero. When the buffer is full, Publish
+// applies backpressure until the subscriber receives another value.
 func WithBuffer(size int) SubscriptionOption {
 	if size < 0 {
 		panic("pubsub: subscription buffer size cannot be negative")
@@ -27,8 +27,28 @@ func WithBuffer(size int) SubscriptionOption {
 	}
 }
 
+// WithDisconnectOnOverflow closes the subscription when TryPublish
+// cannot deliver a matching value immediately.
+//
+// Buffered values remain available until drained.
+// This option does not change the behavior of Publish.
+func WithDisconnectOnOverflow() SubscriptionOption {
+	return func(config *subscriptionConfig) {
+		config.disconnectOnOverflow = true
+	}
+}
+
+type deliveryResult uint8
+
+const (
+	deliverySkipped deliveryResult = iota
+	deliveryDelivered
+	deliveryDropped
+)
+
 type subscriber[T any] interface {
 	publish(context.Context, T) error
+	tryPublish(T) deliveryResult
 }
 
 func subscribe[T, S any](
@@ -45,10 +65,12 @@ func subscribe[T, S any](
 	}
 
 	config := subscriptionConfig{}
+
 	for _, opt := range opts {
 		if opt == nil {
 			panic("pubsub: subscription option cannot be nil")
 		}
+
 		opt(&config)
 	}
 
@@ -56,23 +78,32 @@ func subscribe[T, S any](
 		return closedChannel[S]()
 	}
 
+	ctx, cancel := context.WithCancel(ctx)
+
 	subscription := &subscription[T, S]{
-		topic:  t,
-		values: make(chan S, config.buffer),
-		done:   make(chan struct{}),
-		match:  match,
+		topic:                t,
+		values:               make(chan S, config.buffer),
+		ctx:                  ctx,
+		cancel:               cancel,
+		match:                match,
+		disconnectOnOverflow: config.disconnectOnOverflow,
 	}
 
 	t.subscribersMu.Lock()
+
 	if ctx.Err() != nil {
 		t.subscribersMu.Unlock()
+		cancel()
 		close(subscription.values)
+
 		return subscription.values
 	}
+
 	t.subscribers[subscription] = struct{}{}
 	t.subscribersMu.Unlock()
 
 	context.AfterFunc(ctx, subscription.close)
+
 	return subscription.values
 }
 
@@ -83,20 +114,16 @@ func (t *Topic[T]) remove(subscription subscriber[T]) {
 }
 
 type subscription[T, S any] struct {
-	topic  *Topic[T]
-	values chan S
-	done   chan struct{}
-	match  func(T) (S, bool)
-	closed atomic.Bool
-	mu     sync.Mutex
+	topic                *Topic[T]
+	values               chan S
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	match                func(T) (S, bool)
+	disconnectOnOverflow bool
+	mu                   sync.Mutex
 }
 
 func (s *subscription[T, S]) close() {
-	if !s.closed.CompareAndSwap(false, true) {
-		return
-	}
-
-	close(s.done)
 	s.topic.remove(s)
 
 	s.mu.Lock()
@@ -104,7 +131,10 @@ func (s *subscription[T, S]) close() {
 	s.mu.Unlock()
 }
 
-func (s *subscription[T, S]) publish(ctx context.Context, value T) error {
+func (s *subscription[T, S]) publish(
+	ctx context.Context,
+	value T,
+) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -117,7 +147,7 @@ func (s *subscription[T, S]) publish(ctx context.Context, value T) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.closed.Load() {
+	if s.ctx.Err() != nil {
 		return nil
 	}
 
@@ -126,13 +156,50 @@ func (s *subscription[T, S]) publish(ctx context.Context, value T) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-s.done:
+	case <-s.ctx.Done():
 		return nil
 	}
+}
+
+func (s *subscription[T, S]) tryPublish(value T) deliveryResult {
+	matched, ok := s.match(value)
+	if !ok || s.ctx.Err() != nil {
+		return deliverySkipped
+	}
+
+	if !s.mu.TryLock() {
+		return s.drop()
+	}
+
+	defer s.mu.Unlock()
+
+	if s.ctx.Err() != nil {
+		return deliverySkipped
+	}
+
+	select {
+	case s.values <- matched:
+		return deliveryDelivered
+	default:
+		return s.drop()
+	}
+}
+
+func (s *subscription[T, S]) drop() deliveryResult {
+	if s.ctx.Err() != nil {
+		return deliverySkipped
+	}
+
+	if s.disconnectOnOverflow {
+		s.cancel()
+	}
+
+	return deliveryDropped
 }
 
 func closedChannel[T any]() <-chan T {
 	channel := make(chan T)
 	close(channel)
+
 	return channel
 }

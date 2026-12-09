@@ -58,20 +58,35 @@ func (t *Topic[T]) Publish(ctx context.Context, value T) error {
 		return err
 	}
 
-	t.subscribersMu.RLock()
-	subscribers := make([]subscriber[T], 0, len(t.subscribers))
-	for subscriber := range t.subscribers {
-		subscribers = append(subscribers, subscriber)
-	}
-	t.subscribersMu.RUnlock()
-
-	for _, subscriber := range subscribers {
+	for _, subscriber := range t.snapshot() {
 		if err := subscriber.publish(ctx, value); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// TryPublish attempts to deliver value to every matching active
+// subscription without waiting for subscribers to receive it.
+//
+// It returns the number of successful and dropped deliveries.
+// Closed and non-matching subscriptions are not counted.
+func (t *Topic[T]) TryPublish(value T) (delivered, dropped int) {
+	if t == nil {
+		panic("pubsub: cannot publish to a nil topic")
+	}
+
+	for _, subscriber := range t.snapshot() {
+		switch subscriber.tryPublish(value) {
+		case deliveryDelivered:
+			delivered++
+		case deliveryDropped:
+			dropped++
+		}
+	}
+
+	return delivered, dropped
 }
 
 // SubscriberCount returns the number of currently active subscriptions.
@@ -84,4 +99,17 @@ func (t *Topic[T]) SubscriberCount() int {
 	count := len(t.subscribers)
 	t.subscribersMu.RUnlock()
 	return count
+}
+
+func (t *Topic[T]) snapshot() []subscriber[T] {
+	t.subscribersMu.RLock()
+	defer t.subscribersMu.RUnlock()
+
+	subscribers := make([]subscriber[T], 0, len(t.subscribers))
+
+	for subscriber := range t.subscribers {
+		subscribers = append(subscribers, subscriber)
+	}
+
+	return subscribers
 }

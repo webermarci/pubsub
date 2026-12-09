@@ -15,13 +15,16 @@ func TestBufferedSubscriptionAbsorbsBurstUntilFull(t *testing.T) {
 	if err := topic.Publish(t.Context(), 1); err != nil {
 		t.Fatalf("first publish returned error: %v", err)
 	}
+
 	if err := topic.Publish(t.Context(), 2); err != nil {
 		t.Fatalf("second publish returned error: %v", err)
 	}
 
 	publishCtx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
+
 	published := make(chan error, 1)
+
 	go func() {
 		published <- topic.Publish(publishCtx, 3)
 	}()
@@ -35,12 +38,15 @@ func TestBufferedSubscriptionAbsorbsBurstUntilFull(t *testing.T) {
 	if got := receive(t, subscription); got != 1 {
 		t.Fatalf("first buffered value = %d, want 1", got)
 	}
+
 	if err := receiveError(t, published); err != nil {
 		t.Fatalf("third publish returned error: %v", err)
 	}
+
 	if got := receive(t, subscription); got != 2 {
 		t.Fatalf("second buffered value = %d, want 2", got)
 	}
+
 	if got := receive(t, subscription); got != 3 {
 		t.Fatalf("third buffered value = %d, want 3", got)
 	}
@@ -54,14 +60,17 @@ func TestBufferedSubscriptionDrainsQueuedValuesAfterCancellation(t *testing.T) {
 	if err := topic.Publish(t.Context(), 1); err != nil {
 		t.Fatalf("first publish returned error: %v", err)
 	}
+
 	if err := topic.Publish(t.Context(), 2); err != nil {
 		t.Fatalf("second publish returned error: %v", err)
 	}
 
 	cancel()
+
 	if got := receive(t, subscription); got != 1 {
 		t.Fatalf("first queued value = %d, want 1", got)
 	}
+
 	if got := receive(t, subscription); got != 2 {
 		t.Fatalf("second queued value = %d, want 2", got)
 	}
@@ -132,6 +141,7 @@ func TestSubscribeWithCanceledContextReturnsClosedChannel(t *testing.T) {
 	if _, ok := <-subscription; ok {
 		t.Fatal("expected subscription channel to be closed")
 	}
+
 	if topic.SubscriberCount() != 0 {
 		t.Fatalf("subscriber count = %d, want 0", topic.SubscriberCount())
 	}

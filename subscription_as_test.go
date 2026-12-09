@@ -38,9 +38,11 @@ func TestSubscribeAsFiltersConcreteTypes(t *testing.T) {
 	stopped := topic.SubscribeAs[testStopped](t.Context())
 
 	want := testStarted{ID: 42}
+
 	if err := topic.Publish(t.Context(), want); err != nil {
 		t.Fatalf("publish returned error: %v", err)
 	}
+
 	if got := receive(t, started); got != want {
 		t.Fatalf("started subscription received %#v, want %#v", got, want)
 	}
@@ -58,9 +60,11 @@ func TestSubscribeStillReceivesEveryValue(t *testing.T) {
 
 	started := testStarted{ID: 1}
 	stopped := testStopped{}
+
 	if err := topic.Publish(t.Context(), started); err != nil {
 		t.Fatalf("publish started: %v", err)
 	}
+
 	if err := topic.Publish(t.Context(), stopped); err != nil {
 		t.Fatalf("publish stopped: %v", err)
 	}
@@ -68,6 +72,7 @@ func TestSubscribeStillReceivesEveryValue(t *testing.T) {
 	if got := receive(t, all); got != started {
 		t.Fatalf("first value = %#v, want %#v", got, started)
 	}
+
 	if got := receive(t, all); got != stopped {
 		t.Fatalf("second value = %#v, want %#v", got, stopped)
 	}
@@ -81,6 +86,7 @@ func TestSubscribeAsMatchesInterfaces(t *testing.T) {
 	if err := topic.Publish(t.Context(), want); err != nil {
 		t.Fatalf("publish returned error: %v", err)
 	}
+
 	if got := receive(t, failures); got.Error() != want.Error() {
 		t.Fatalf("failure = %q, want %q", got.Error(), want.Error())
 	}
@@ -96,12 +102,15 @@ func TestPublishReachesMultipleMatchingSubscriptionTypes(t *testing.T) {
 	if err := topic.Publish(t.Context(), want); err != nil {
 		t.Fatalf("publish returned error: %v", err)
 	}
+
 	if got := receive(t, all); got != want {
 		t.Fatalf("all subscription received %#v, want %#v", got, want)
 	}
+
 	if got := receive(t, failures); got != want {
 		t.Fatalf("concrete subscription received %#v, want %#v", got, want)
 	}
+
 	if got := receive(t, errorEvents); got.Error() != want.Error() {
 		t.Fatalf("interface subscription received %q, want %q", got.Error(), want.Error())
 	}
@@ -136,9 +145,11 @@ func TestSubscribeAsWithBuffer(t *testing.T) {
 	if err := topic.Publish(t.Context(), testStarted{ID: 1}); err != nil {
 		t.Fatalf("first publish returned error: %v", err)
 	}
+
 	if err := topic.Publish(t.Context(), testStopped{}); err != nil {
 		t.Fatalf("nonmatching publish returned error: %v", err)
 	}
+
 	if err := topic.Publish(t.Context(), testStarted{ID: 2}); err != nil {
 		t.Fatalf("second matching publish returned error: %v", err)
 	}
@@ -146,6 +157,7 @@ func TestSubscribeAsWithBuffer(t *testing.T) {
 	if got := receive(t, started).ID; got != 1 {
 		t.Fatalf("first buffered ID = %d, want 1", got)
 	}
+
 	if got := receive(t, started).ID; got != 2 {
 		t.Fatalf("second buffered ID = %d, want 2", got)
 	}
@@ -169,6 +181,7 @@ func TestCancelingSubscribeAsClosesChannelAndRemovesSubscription(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("typed subscription did not close")
 	}
+
 	if got := topic.SubscriberCount(); got != 0 {
 		t.Fatalf("subscriber count after cancellation = %d, want 0", got)
 	}
@@ -192,6 +205,7 @@ func TestSubscribeReceivesNilInterfaceValue(t *testing.T) {
 	if err := topic.Publish(t.Context(), nil); err != nil {
 		t.Fatalf("publish returned error: %v", err)
 	}
+
 	if got := receive(t, all); got != nil {
 		t.Fatalf("received %#v, want nil", got)
 	}
